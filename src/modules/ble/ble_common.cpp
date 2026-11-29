@@ -1,4 +1,5 @@
 #include "ble_common.h"
+#include "core/device_id.h"
 #include "core/mykeyboard.h"
 #include "core/radio_mem.h"
 #include "core/ram_profile.h"
@@ -6,6 +7,7 @@
 #include "core/wifi/wifi_common.h"
 #include "esp_mac.h"
 #include "modules/badusb_ble/ducky_typer.h"
+#include "modules/others/audio.h"
 #if !defined(LITE_VERSION)
 #include "BLE_Suite.h"
 #endif
@@ -211,13 +213,23 @@ void ble_scan() {
             bt_address = advertisedDevice->getAddress().toString().c_str();
             bt_signal = String(advertisedDevice->getRSSI());
 
+            String bt_type = bleDeviceType(advertisedDevice);
             if (bt_name.isEmpty()) bt_name = "<no name>";
-            bt_title = bt_name;
-            if (bt_title.isEmpty()) bt_title = bt_address;
+            else bt_title = bt_name;
+            if (!bt_type.isEmpty()) bt_title = bt_title.isEmpty() ? bt_type : bt_title + " | " + bt_type;
+            // Nothing identifies it: say so instead of showing the raw address (Info still shows it).
+            if (bt_title.isEmpty()) bt_title = "Unknown (" + bt_address.substring(12) + ")";
 
             if (options.size() < MAX_DISPLAY_DEVICES) {
                 options.emplace_back(bt_title.c_str(), [=]() {
-                    ble_info(bt_name, bt_address, bt_signal);
+                    // Park the scan list (moving keeps this running lambda alive), show Info/Track, restore.
+                    std::vector<Option> scanList = std::move(options);
+                    options = {
+                        {"Info",  [=]() { ble_info(bt_name, bt_address, bt_signal); }},
+                        {"Track", [=]() { ble_track(bt_title, bt_address); }         },
+                    };
+                    loopOptions(options);
+                    options = std::move(scanList);
                 });
                 processedCount++;
             }
@@ -248,11 +260,128 @@ void ble_scan() {
 
     if (!options.empty()) {
         addOptionToMainMenu();
-        loopOptions(options);
+        // Re-show the list after Track returns; Info/Main Menu set returnToMenu or pick the last item.
+        int listIndex = 0;
+        while (true) {
+            listIndex = loopOptions(options, listIndex);
+            if (listIndex < 0 || returnToMenu || listIndex == (int)options.size() - 1) break;
+        }
         options.clear();
     } else {
         displayError("No devices found");
         delay(1000);
+    }
+}
+
+// Track mode: callback runs on the BLE host task, so only store two values here.
+static uint8_t trackTarget[6];
+static volatile int trackRssi = 0;
+static volatile unsigned long trackLastSeen = 0;
+static volatile bool trackSeen = false;
+
+class TrackScanCallbacks : public NimBLEScanCallbacks {
+    void onResult(const NimBLEAdvertisedDevice *dev) override {
+        // Compare address bytes only: the scan list string has no address type.
+        if (memcmp(dev->getAddress().getVal(), trackTarget, 6) != 0) return;
+        trackRssi = dev->getRSSI();
+        trackLastSeen = millis();
+        trackSeen = true;
+    }
+};
+
+static TrackScanCallbacks g_trackCallbacks;
+
+void ble_track(const String &label, const String &address) {
+    bool bleWasActiveBefore = BLEConnected || (BLEDevice::getServer() != nullptr);
+#if !defined(LITE_VERSION)
+    bleWasActiveBefore =
+        bleWasActiveBefore || BLEStateManager::isBLEActive() || BLEStateManager::getActiveClientCount() > 0;
+#endif
+
+    if (!ble_scan_setup() || pBLEScan == nullptr) return;
+
+    NimBLEAddress target(std::string(address.c_str()), 0);
+    memcpy(trackTarget, target.getVal(), 6);
+    trackSeen = false;
+    trackLastSeen = millis();
+
+    pBLEScan->clearResults();
+    pBLEScan->setScanCallbacks(&g_trackCallbacks, true);
+    pBLEScan->setDuplicateFilter(false);
+    pBLEScan->start(0, false);
+
+    drawMainBorder();
+    int areaX = BORDER_PAD_X;
+    int areaY = BORDER_PAD_Y + FM * LH + 4;
+    int areaW = tftWidth - 2 * BORDER_PAD_X;
+    int areaH = tftHeight - areaY - BORDER_PAD_X;
+    int rowStep = LH * FM + 6;
+
+    float smoothed = 0;
+    bool haveSmoothed = false;
+    bool muted = false;
+    unsigned long lastDraw = 0;
+    unsigned long lastBeep = 0;
+
+    while (!check(EscPress)) {
+        if (check(SelPress)) muted = !muted;
+
+        unsigned long now = millis();
+        if (trackSeen) {
+            trackSeen = false;
+            int rssi = trackRssi;
+            smoothed = haveSmoothed ? 0.7f * smoothed + 0.3f * rssi : rssi;
+            haveSmoothed = true;
+        }
+        bool lost = !haveSmoothed || (now - trackLastSeen > 5000);
+        int clamped = constrain((int)smoothed, -100, -40);
+
+        if (now - lastDraw >= 250) {
+            lastDraw = now;
+            tft.fillRect(areaX, areaY, areaW, areaH, bruceConfig.bgColor);
+            tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+            tft.setTextSize(FP);
+            tft.drawString(label.substring(0, 28), areaX, areaY);
+            tft.setTextSize(FG);
+            tft.drawString(lost ? String("-- dBm") : String((int)smoothed) + " dBm", areaX, areaY + rowStep);
+            tft.setTextSize(FM);
+
+            int barY = areaY + rowStep + 3 * LH * FG / 2 + 6;
+            int barH = LH * FM;
+            tft.drawRect(areaX, barY, areaW, barH, bruceConfig.priColor);
+            if (!lost) {
+                int fillW = map(clamped, -100, -40, 0, areaW - 4);
+                tft.fillRect(areaX + 2, barY + 2, fillW, barH - 4, bruceConfig.priColor);
+            }
+
+            const char *word = lost                ? "Lost"
+                               : smoothed >= -50 ? "Very close"
+                               : smoothed >= -65 ? "Close"
+                               : smoothed >= -80 ? "Near"
+                                                   : "Far";
+            tft.drawString(String(word) + (muted ? " [muted]" : ""), areaX, barY + barH + 6);
+        }
+
+        if (!muted && !lost) {
+            long interval = map(clamped, -100, -40, 1500, 120);
+            if (now - lastBeep >= (unsigned long)interval) {
+                lastBeep = now;
+                _tone(2000, 30);
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    pBLEScan->stop();
+    pBLEScan->setScanCallbacks(&g_scanCallbacks);
+    pBLEScan->clearResults();
+
+    if (!bleWasActiveBefore) {
+#if !defined(LITE_VERSION)
+        if (!BLEStateManager::isBLEActive()) { stopBLEStack(); }
+#else
+        stopBLEStack();
+#endif
     }
 }
 
