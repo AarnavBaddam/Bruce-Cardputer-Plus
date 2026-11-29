@@ -5,6 +5,7 @@
  * @date 2025-05-15
  */
 #if !defined(LITE_VERSION)
+#include "core/device_id.h"
 #include "ARPScanner.h"
 #include "ARPSpoofer.h"
 #include "ARPoisoner.h"
@@ -241,6 +242,8 @@ ScanHostMenu:
         Serial.println(host.ip.toString());
         String result = host.ip.toString();
         if (host.ip == gateway) result += "(GTW)";
+        String vendor = macVendor(host.mac);
+        if (!vendor.isEmpty()) result += " " + vendor;
         options.push_back({result.c_str(), [this, host]() { afterScanOptions(host); }});
     }
     addOptionToMainMenu();

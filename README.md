@@ -1,3 +1,75 @@
+# Bruce Cardputer Plus
+
+**Bruce firmware for the M5Stack Cardputer / Cardputer ADV that tells you *what* the devices around you are.**
+
+Stock Bruce lists nearby Bluetooth devices as raw addresses like `4a:1f:c2:9e:07:b3`. Bruce Cardputer Plus labels them: `Apple AirPods Pro 2nd Gen`, `Apple AirTag/Find My`, `Samsung Galaxy`, `Microsoft Windows PC`, `Tile`. It also adds a **Track** mode that guides you to a chosen device by live signal strength.
+
+Two editions are built on official Bruce releases:
+
+| Edition | Branch | Based on |
+|---|---|---|
+| **Plus 1.17** | [`1.17`](../../tree/1.17) (default) | Bruce [1.17](https://github.com/pr3y/Bruce/releases/tag/1.17) |
+| **Plus 1.16** | [`1.16`](../../tree/1.16) | Bruce [1.16](https://github.com/pr3y/Bruce/releases/tag/1.16) |
+
+Download the `.bin` files from the [Releases](../../releases) page.
+
+## Plus vs stock Bruce
+
+| Feature | Stock Bruce | Bruce Cardputer Plus |
+|---|---|---|
+| **BLE Scan list** | Device name, or the raw address when there's no name (most devices) | Name plus device type. Decodes Apple Continuity (AirPods/Beats by exact model, AirTag/Find My, iPhone/iPad/Mac, Apple Watch, Apple TV), Microsoft Swift Pair / Windows PCs and Samsung Galaxy. Also looks up the full Bluetooth SIG registries (4,086 company IDs, ~800 service UUIDs) and GAP appearance (keyboard, mouse, earbuds, watch…) |
+| **Unidentifiable devices** | Raw address | `Unknown (ee:ff)`. The full address is still on the Info screen |
+| **BLE Track mode** | None | Pick a device, then **Track**: live dBm, signal bar, *Very close / Close / Near / Far / Lost*, and beeps that speed up as you get closer (Sel mutes, Esc goes back) |
+| **WiFi → Scan Hosts** | IP addresses only | IP plus manufacturer from the official IEEE registry (~11,000 prefixes, 57 brands), or `Private MAC` for randomized phones/laptops |
+| **Deauther client list** *(1.17)* | Built-in table of 37 entries, several with wrong prefixes | Same IEEE registry lookup as Scan Hosts |
+| **Static RAM** *(1.17)* | RF decoder keeps a 4 KB table in RAM permanently | Table allocated only while decoding: **−4 KB** static RAM |
+| **RAM cost of the new lookups** | — | **0 bytes**. All tables live in flash (~140 KB) |
+
+Everything else is unchanged: all of stock Bruce's menus and features are still there. Every build is checked by diffing all readable UI text against the official release image (`tools/string_parity.sh`).
+
+## Limits (honest)
+
+- **Exact phone models can't be known.** iPhones and Android phones randomize their Bluetooth/WiFi addresses and don't broadcast a model number. The best possible is `Apple iPhone/iPad/Mac` (or the name the device advertises). AirPods and Beats are the exception: they broadcast their model.
+- **Track mode loses phones after ~10–15 min** because of address rotation. Earbuds, watches, tags and trackers work best.
+- Signal-to-distance words are rough. Walls and bodies change readings a lot.
+
+## Install
+
+**From SD card (M5Launcher):** copy `Bruce-Plus-<version>-cardputer-SD.bin` to the SD card and install it from the launcher.
+
+**Over USB:** flash `Bruce-Plus-<version>-cardputer-full.bin` at address `0x0` with [esptool](https://github.com/espressif/esptool) or a web flasher:
+
+```
+esptool.py --chip esp32s3 write_flash 0x0 Bruce-Plus-1.17-cardputer-full.bin
+```
+
+## Build from source
+
+```
+git clone -b 1.17 https://github.com/AarnavBaddam/Bruce-Cardputer-Plus.git
+cd Bruce-Cardputer-Plus
+git submodule update --init --recursive
+pio run -e m5stack-cardputer
+```
+
+Requires PlatformIO on Python 3.10–3.14. The `1.16` branch also pins FastLED 3.10.3 and uses a newer `patch.py`, so it builds with today's toolchain.
+
+Lookup tables are generated from official registries:
+- `tools/gen_oui_table.py` → `src/core/oui_table.h` (IEEE MA-L)
+- `tools/gen_ble_tables.py` → `src/core/ble_ids_table.h` (Bluetooth SIG assigned numbers)
+
+The new code lives in `src/core/device_id.{h,cpp}`, with small hooks in `src/modules/ble/ble_common.cpp`, `src/modules/ethernet/ARPScanner.cpp` and (1.17) `src/modules/wifi/deauther.cpp`.
+
+## Credits & license
+
+Built on [Bruce](https://github.com/pr3y/Bruce) by pr3y and contributors. This is an independent fork, not affiliated with the Bruce project. Licensed under **AGPL-3.0**, the same as Bruce (see `LICENSE`).
+
+Only use these tools on networks and devices you own or are authorized to test.
+
+---
+
+*The original Bruce README follows.*
+
 ![Bruce Main Menu](./media/pictures/bruce_banner.jpg)
 
 # :shark: Bruce
