@@ -6,6 +6,7 @@
  */
 
 #include "netcut.h"
+#include "core/device_id.h"
 #include "core/mykeyboard.h"
 #include "esp_netif.h"
 #include "esp_netif_net_stack.h"
@@ -743,6 +744,8 @@ static void _deviceActionMenu(int idx) {
         options.clear();
 
         String title = dev.ip.toString();
+        String vendor = macVendor(dev.macStr);
+        if (!vendor.isEmpty()) title += " " + vendor;
         if (dev.isVip) title += " [VIP]";
         if (dev.isCut) title += " [CUT]";
         if (dev.isTroll) title += " [TRL]";
@@ -842,6 +845,8 @@ DeviceListMenu:
     // Device entries
     for (int i = 0; i < s_deviceCount; i++) {
         String label = s_devices[i].ip.toString();
+        String vendor = macVendor(s_devices[i].macStr);
+        if (!vendor.isEmpty()) label += " " + vendor;
         if (s_devices[i].isVip) label += " *VIP";
         else if (s_devices[i].isCut) label += " [CUT]";
         else if (s_devices[i].isTroll) label += " [TRL]";

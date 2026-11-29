@@ -8,6 +8,7 @@
 #include "esp_mac.h"
 #include "modules/badusb_ble/ducky_typer.h"
 #include "modules/others/audio.h"
+#include <math.h>
 #if !defined(LITE_VERSION)
 #include "BLE_Suite.h"
 #endif
@@ -342,11 +343,25 @@ void ble_track(const String &label, const String &address) {
             tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
             tft.setTextSize(FP);
             tft.drawString(label.substring(0, 28), areaX, areaY);
-            tft.setTextSize(FG);
-            tft.drawString(lost ? String("-- dBm") : String((int)smoothed) + " dBm", areaX, areaY + rowStep);
+
+            // Rough distance from RSSI (log-distance path loss): -59 dBm at 1 m, exponent 2.5.
+            // Order-of-magnitude only; walls and bodies shift it a lot.
+            float feet = powf(10.0f, (-59.0f - smoothed) / 25.0f) * 3.28084f;
+            String feetStr = feet < 1.5f ? String("<2 ft") : "~" + String((int)(feet + 0.5f)) + " ft";
+
+            tft.setTextSize(FG); // big: feet
+            tft.drawString(lost ? String("-- ft") : feetStr, areaX, areaY + rowStep);
+            tft.setTextSize(FP); // small: raw dBm underneath
+            tft.setTextColor(getColorVariation(bruceConfig.priColor, 8, -1), bruceConfig.bgColor);
+            tft.drawString(
+                lost ? String("no signal") : String((int)smoothed) + " dBm",
+                areaX,
+                areaY + rowStep + LH * FG + 2
+            );
+            tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
             tft.setTextSize(FM);
 
-            int barY = areaY + rowStep + 3 * LH * FG / 2 + 6;
+            int barY = areaY + rowStep + LH * FG + 2 + LH * FP + 8;
             int barH = LH * FM;
             tft.drawRect(areaX, barY, areaW, barH, bruceConfig.priColor);
             if (!lost) {

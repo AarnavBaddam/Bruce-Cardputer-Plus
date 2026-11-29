@@ -14,6 +14,7 @@
 #include "BLE_Suite.h"
 #include "HFP_Exploit.h"
 #include "ble_common.h"
+#include "core/device_id.h"
 #include "core/display.h"
 #include "core/mykeyboard.h"
 #include "core/radio_mem.h"
@@ -4215,7 +4216,10 @@ String selectTargetFromScan(const char *title) {
 
             String address = String(device->getAddress().toString().c_str());
             String name = String(device->getName().c_str());
-            if (name.isEmpty() || name == "(null)" || name == "null" || name == "NULL") { name = "Unknown"; }
+            if (name.isEmpty() || name == "(null)" || name == "null" || name == "NULL") {
+                String type = bleDeviceType(device); // "Apple AirPods", "Samsung Galaxy", etc.
+                name = type.isEmpty() ? address : type;
+            }
             int rssi = device->getRSSI();
             if (rssi == 0) rssi = -100;
 
@@ -4249,7 +4253,10 @@ String selectTargetFromScan(const char *title) {
 
             String address = String(device->getAddress().toString().c_str());
             String name = String(device->getName().c_str());
-            if (name.isEmpty() || name == "(null)" || name == "null" || name == "NULL") { name = "Unknown"; }
+            if (name.isEmpty() || name == "(null)" || name == "null" || name == "NULL") {
+                String type = bleDeviceType(device); // "Apple AirPods", "Samsung Galaxy", etc.
+                name = type.isEmpty() ? address : type;
+            }
             int rssi = device->getRSSI();
             if (rssi == 0) rssi = -100;
 
